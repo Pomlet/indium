@@ -157,20 +157,22 @@ void Indium::init(const char** additionalExtensions, size_t additionalExtensionC
 void Indium::finit() {
 	finitGlobalDeviceList();
 
-	if (debugMessenger && DynamicVK::vkDestroyDebugUtilsMessengerEXT) {
-		DynamicVK::vkDestroyDebugUtilsMessengerEXT(globalInstance, debugMessenger, nullptr);
-	}
-
 	// finit() is reached from a destructor at process exit whether or not init()
 	// ever ran, so globalInstance is still VK_NULL_HANDLE when init() bailed.
 	// Calling vkDestroyInstance on it is an invalid Vulkan call, and now that
 	// resolve() reports "not available" instead of dereferencing null, it would
 	// throw a std::runtime_error from a destructor and take the process down with
 	// std::terminate. There is nothing to destroy in that case, so say so.
+	// The debug messenger belongs to the instance, so it goes with it.
 	if (globalInstance != VK_NULL_HANDLE) {
+		if (debugMessenger && DynamicVK::vkDestroyDebugUtilsMessengerEXT) {
+			DynamicVK::vkDestroyDebugUtilsMessengerEXT(globalInstance, debugMessenger, nullptr);
+		}
+
 		DynamicVK::vkDestroyInstance(globalInstance, nullptr);
 		globalInstance = VK_NULL_HANDLE;
 	}
+	debugMessenger = VK_NULL_HANDLE;
 
 	DynamicVK::finit();
 
