@@ -30,6 +30,8 @@ namespace Indium {
 			struct PipelineRecipe;
 			std::shared_ptr<PipelineRecipe> _recipe;
 			std::mutex _variantMutex;
+			// Serializes recreatePipeline(): encoders on several threads may set the same state first.
+			std::mutex _pipelineMutex;
 			std::map<uint32_t, VkPipeline> _variants;
 
 			void destroyVariants();
@@ -40,9 +42,7 @@ namespace Indium {
 
 			virtual std::shared_ptr<Device> device() override;
 
-			// TODO: can the same render pipeline state be used in multiple render encoders simultaneously?
-			//       it shouldn't really matter since the render pipeline state must be compatible with the render encoder,
-			//       except that we would have to avoid race conditions when recreating the pipeline.
+			// Safe to call from several encoders at once; the first call builds the pipelines.
 			//
 			// TODO: see if we can take advantage of Vulkan render pass compatibility
 			//       and create a dummy render pass using the information we're given

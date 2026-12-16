@@ -88,6 +88,10 @@ Indium::PrivateRenderPipelineState::~PrivateRenderPipelineState() {
 };
 
 void Indium::PrivateRenderPipelineState::recreatePipeline(VkRenderPass compatibleRenderPass, bool force) {
+	// A Metal pipeline state may be used by several encoders at once. Without the lock, a second encoder would
+	// replace _recipe while the first is still creating pipelines from it.
+	std::unique_lock lock(_pipelineMutex);
+
 	if (!force && _pipelines[0]) {
 		// assumes that the current pipeline is compatible with the given render pass
 		return;

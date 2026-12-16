@@ -38,6 +38,7 @@ std::shared_ptr<Device> device;
 std::shared_ptr<CommandQueue> queue;
 std::shared_ptr<RenderPipelineState> plain;     // writes red
 std::shared_ptr<RenderPipelineState> blendColor; // writes the blend color
+RenderPipelineDescriptor plainDescriptor;
 
 struct Target {
 	std::shared_ptr<Texture> texture;
@@ -218,6 +219,46 @@ void run() {
 		report(pixels == expected && pixels[1] == rgba(51, 0, 0) && pixels[count - 1] == rgba(204, 0, 0), "eight encoders recorded on eight threads give what a serial pass gives");
 	}
 
+	// --- a new pipeline state first set by encoders of command buffers on several threads at once: it is built
+	// once and every draw uses it (the encoders of a parallel pass are replayed on one thread, so they cannot show it)
+	{
+		constexpr size_t count = 8;
+		bool ok = true;
+		for (size_t round = 0; round < 16 && ok; ++round) {
+			auto fresh = device->newRenderPipelineState(plainDescriptor);
+			std::vector<Target> targets;
+			std::vector<std::shared_ptr<CommandBuffer>> buffers;
+			for (size_t i = 0; i < count; ++i) {
+				targets.push_back(makeTarget());
+				buffers.push_back(queue->commandBuffer());
+			}
+			std::atomic<size_t> ready { 0 };
+			std::vector<std::thread> threads;
+			for (size_t i = 0; i < count; ++i) {
+				threads.emplace_back([&, i] {
+					auto encoder = buffers[i]->renderCommandEncoder(targets[i].pass);
+					++ready;
+					while (ready < count) {
+						std::this_thread::yield();
+					}
+					drawAll(*encoder, fresh);
+					encoder->endEncoding();
+				});
+			}
+			for (auto& thread: threads) {
+				thread.join();
+			}
+			for (size_t i = 0; i < count && ok; ++i) {
+				auto pixels = run(targets[i], [&](CommandBuffer& commands) {
+					// the draw is in buffers[i], which is committed first
+					buffers[i]->commit();
+				});
+				ok = allEqual(pixels, rgba(255, 0, 0));
+			}
+		}
+		report(ok, "a new pipeline state set by encoders on eight threads at once draws");
+	}
+
 	// --- a pass with a store action set on the parallel encoder, and the target kept
 	{
 		auto target = makeTarget();
@@ -284,6 +325,7 @@ int main() {
 			descriptor.colorAttachments.emplace_back();
 			descriptor.colorAttachments[0].pixelFormat = PixelFormat::RGBA8Unorm;
 			plain = device->newRenderPipelineState(descriptor);
+			plainDescriptor = descriptor;
 			// source color times the blend color: a draw writes the blend color's value in the red channel, whatever was there
 			auto& color = descriptor.colorAttachments[0];
 			color.blendingEnabled = true;
@@ -303,6 +345,7 @@ int main() {
 		poller.join();
 		plain.reset();
 		blendColor.reset();
+		plainDescriptor = {};
 		library.reset();
 		queue.reset();
 		device.reset();
