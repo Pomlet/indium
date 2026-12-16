@@ -650,9 +650,6 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE; // TODO: check if this should be "concurrent" instead. i think we're good, though.
 	info.queueFamilyIndexCount = 0;
 	info.pQueueFamilyIndices = nullptr;
-	// the pixels of a buffer-backed texture are already in memory, which only the preinitialized layout keeps
-	info.initialLayout = direct ? VK_IMAGE_LAYOUT_PREINITIALIZED : VK_IMAGE_LAYOUT_UNDEFINED;
-
 	if (direct && info.tiling == VK_IMAGE_TILING_LINEAR && !import) {
 		auto rule = linearPitchRule(*_device, info, pixelFormatToByteCount(_descriptor.pixelFormat));
 		// A driver may accept a pitch of its own choosing for an image with an explicit layout and still lay the rows
@@ -672,28 +669,55 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 		}
 	}
 
-	if (explicitPitch) {
+	// Memory imported from the caller's pointer has to be declared by an image bound to it.
+	const VkExternalMemoryHandleTypeFlags externalHandles = direct ? direct->buffer->externalHandleTypes() : 0;
+	if (externalHandles) {
+		externalInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+		externalInfo.pNext = info.pNext;
+		externalInfo.handleTypes = externalHandles;
+		info.pNext = &externalInfo;
+	}
+
+	// The pixels of a buffer-backed texture are already in memory. The preinitialized layout keeps them, but only
+	// plain linear images without external memory may start in it; an image over imported memory is acquired from
+	// the external queue family instead (see the barrier below). An explicit-pitch image over Indium's own memory
+	// has no layout that keeps them: its first transition is from the undefined layout.
+	info.initialLayout = direct && info.tiling == VK_IMAGE_TILING_LINEAR && !externalHandles ? VK_IMAGE_LAYOUT_PREINITIALIZED : VK_IMAGE_LAYOUT_UNDEFINED;
+
+	if (explicitPitch || externalHandles) {
 		VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifierQuery {};
 		modifierQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT;
 		modifierQuery.drmFormatModifier = drmFormatModifierLinear;
 		modifierQuery.sharingMode = info.sharingMode;
 
+		VkPhysicalDeviceExternalImageFormatInfo externalQuery {};
+		externalQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO;
+		externalQuery.pNext = explicitPitch ? &modifierQuery : nullptr;
+		externalQuery.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+
 		VkPhysicalDeviceImageFormatInfo2 query {};
 		query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2;
-		query.pNext = &modifierQuery;
+		query.pNext = externalHandles ? static_cast<void*>(&externalQuery) : static_cast<void*>(&modifierQuery);
 		query.format = info.format;
 		query.type = info.imageType;
 		query.tiling = info.tiling;
 		query.usage = info.usage;
 		query.flags = info.flags;
 
+		VkExternalImageFormatProperties externalProperties {};
+		externalProperties.sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES;
+
 		VkImageFormatProperties2 properties {};
 		properties.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
+		properties.pNext = externalHandles ? &externalProperties : nullptr;
 		auto status = DynamicVK::vkGetPhysicalDeviceImageFormatProperties2(_device->physicalDevice(), &query, &properties);
 		if (status != VK_SUCCESS
 			|| properties.imageFormatProperties.maxExtent.width < info.extent.width
 			|| properties.imageFormatProperties.maxExtent.height < info.extent.height) {
-			throw std::runtime_error("The device cannot make a linear image with this format and usage at the pitch of the buffer");
+			throw std::runtime_error("The device cannot make a linear image with this format and usage over the buffer");
+		}
+		if ((externalProperties.externalMemoryProperties.compatibleHandleTypes & externalHandles) != externalHandles) {
+			throw std::runtime_error("The device cannot bind an image to memory imported from a pointer");
 		}
 	} else if (import) {
 		VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifierQuery {};
@@ -879,6 +903,13 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 	barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
 	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	if (externalHandles) {
+		// The caller wrote the pixels outside Vulkan: acquiring the image from the external queue family in the
+		// general layout, the one linear rows are in, keeps them.
+		barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+		barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+		barrier.dstQueueFamilyIndex = *_device->graphicsQueueFamilyIndex();
+	}
 	barrier.image = _image;
 	barrier.subresourceRange.aspectMask = imageAspect;
 	barrier.subresourceRange.baseMipLevel = 0;

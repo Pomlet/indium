@@ -101,6 +101,8 @@ namespace Indium {
 		VkDeviceSize memoryOffset() const { return _allocation.offset; }
 		VkDeviceSize memorySize() const { return _allocation.size; }
 		uint32_t memoryTypeIndex() const { return _memoryTypeIndex; }
+		/** The handle type the memory was imported with, which an image bound to it has to declare; 0 for memory of Indium's own. */
+		VkExternalMemoryHandleTypeFlags externalHandleTypes() const { return _importedMemory ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT : 0; }
 
 		INDIUM_PROPERTY(VkBuffer, b, B,uffer) = VK_NULL_HANDLE;
 		INDIUM_PROPERTY(VkDeviceMemory, m, M,emory) = VK_NULL_HANDLE;

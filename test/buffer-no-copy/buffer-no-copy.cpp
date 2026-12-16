@@ -19,6 +19,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -295,6 +296,36 @@ void run() {
 
 	runUnaligned(memory, options, queue, false);
 	runUnaligned(memory, options, queue, true);
+
+	// A texture over the caller's memory starts out with the pixels already there, and its writes land there.
+	for (size_t bytesPerRow: { size_t(256), size_t(512) }) {
+		const size_t width = 64, height = 4;
+		std::string label = " (" + std::to_string(bytesPerRow) + " bytes per row)";
+		for (size_t i = 0; i < bytesPerRow * height; i++) {
+			memory[i] = static_cast<uint8_t>(i * 13 + bytesPerRow);
+		}
+		auto buffer = device->newBufferNoCopy(memory, page, options, nullptr);
+		auto descriptor = TextureDescriptor::texture2DDescriptor(PixelFormat::RGBA8Unorm, width, height, false);
+		descriptor.usage = TextureUsage::ShaderRead;
+		descriptor.resourceOptions = options;
+		auto texture = buffer ? buffer->newTexture(descriptor, 0, bytesPerRow) : nullptr;
+		report(texture != nullptr, ("a texture can be made over a buffer of the caller's memory" + label).c_str());
+		if (!texture) {
+			continue;
+		}
+
+		std::vector<uint8_t> back(width * 4 * height);
+		texture->getBytes(Region::make2D(0, 0, width, height), 0, back.data(), width * 4);
+		bool same = true;
+		for (size_t y = 0; y < height; y++) {
+			same = same && std::memcmp(back.data() + y * width * 4, memory + y * bytesPerRow, width * 4) == 0;
+		}
+		report(same, ("the texture shows the pixels the caller wrote before making it" + label).c_str());
+
+		const uint8_t pixel[4] = { 1, 2, 3, 4 };
+		texture->replaceRegion(Region::make2D(3, 2, 1, 1), 0, pixel, 4);
+		report(std::memcmp(memory + 2 * bytesPerRow + 3 * 4, pixel, 4) == 0, ("replaceRegion on the texture writes the caller's memory" + label).c_str());
+	}
 
 	{
 		// no deallocator is fine
