@@ -327,6 +327,25 @@ void Indium::PrivateBuffer::didModifyRange(Range<size_t> range) {
 	}
 };
 
+void Indium::PrivateBuffer::invalidateForHost() {
+	if (_storageMode != StorageMode::Managed || _importedMemory || _shadow) {
+		// shared memory is coherent, and a shadow is refreshed when the command buffer completes anyway
+		return;
+	}
+
+	// only mapped memory can be invalidated
+	contents();
+
+	auto vulkanRange = MemoryPool::flushRange(_allocation, 0, _length, _privateDevice->properties().limits.nonCoherentAtomSize);
+	if (vulkanRange.size == 0) {
+		return;
+	}
+	if (DynamicVK::vkInvalidateMappedMemoryRanges(_privateDevice->device(), 1, &vulkanRange) != VK_SUCCESS) {
+		// TODO
+		abort();
+	}
+};
+
 uint64_t Indium::PrivateBuffer::gpuAddress() {
 	// a buffer's device address never changes, and every draw asks for it once per bound buffer
 	if (_gpuAddress) {

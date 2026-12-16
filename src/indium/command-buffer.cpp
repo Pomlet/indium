@@ -1,4 +1,5 @@
 #include <indium/command-buffer.private.hpp>
+#include <indium/buffer.private.hpp>
 #include <indium/command-queue.private.hpp>
 #include <indium/device.private.hpp>
 #include <indium/render-command-encoder.private.hpp>
@@ -643,6 +644,10 @@ void Indium::PrivateCommandBuffer::markCompleted() {
 	_privateDevice->syncShadowBuffers(false);
 	{
 		std::unique_lock lock(_mutex);
+		for (const auto& buffer: _hostSynchronizedBuffers) {
+			buffer->invalidateForHost();
+		}
+		_hostSynchronizedBuffers.clear();
 		_completed = true;
 	}
 	_completedCondvar.notify_all();

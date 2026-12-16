@@ -19,6 +19,7 @@ namespace Indium {
 	class PrivateCommandQueue;
 	class PrivateDevice;
 	class PipelineTimer;
+	class PrivateBuffer;
 
 	class PrivateCommandBuffer: public CommandBuffer, public std::enable_shared_from_this<PrivateCommandBuffer> {
 	private:
@@ -101,6 +102,15 @@ namespace Indium {
 		void addPipelineTimer(std::shared_ptr<PipelineTimer> timer) {
 			std::scoped_lock lock(_mutex);
 			_pipelineTimers.push_back(std::move(timer));
+		}
+
+		/**
+		 * Makes what the GPU wrote to `buffer` visible to the host once the command buffer completes, before anything
+		 * learns that it has (see PrivateBuffer::invalidateForHost()).
+		 */
+		void synchronizeForHost(std::shared_ptr<PrivateBuffer> buffer) {
+			std::scoped_lock lock(_mutex);
+			_hostSynchronizedBuffers.push_back(std::move(buffer));
 		}
 
 		void addScheduledHandlerLocked(std::function<void(std::shared_ptr<CommandBuffer>)> handler);
@@ -190,6 +200,7 @@ namespace Indium {
 		uint64_t _completionValue = 0;
 		std::vector<std::shared_ptr<BinarySemaphore>> _retainedSemaphores;
 		std::vector<std::shared_ptr<Resource>> _retainedResources;
+		std::vector<std::shared_ptr<PrivateBuffer>> _hostSynchronizedBuffers;
 		std::vector<std::shared_ptr<PipelineTimer>> _pipelineTimers;
 
 		VkCommandPool _commandPool = VK_NULL_HANDLE;

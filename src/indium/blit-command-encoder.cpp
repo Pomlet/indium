@@ -412,6 +412,51 @@ void Indium::PrivateBlitCommandEncoder::fillBuffer(const std::shared_ptr<Buffer>
 	}
 };
 
+namespace {
+	/** Orders every write recorded so far before the host's reads once the command buffer has completed. */
+	void recordHostReadBarrier(Indium::PrivateCommandBuffer& commandBuffer) {
+		VkMemoryBarrier barrier {};
+		barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+		barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+		Indium::DynamicVK::vkCmdPipelineBarrier(commandBuffer.commandBuffer(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+	}
+};
+
+void Indium::PrivateBlitCommandEncoder::synchronizeResource(const std::shared_ptr<Buffer>& buffer) {
+	auto cmdbuf = _privateCommandBuffer.lock();
+	auto privateBuffer = std::dynamic_pointer_cast<PrivateBuffer>(buffer);
+	if (!privateBuffer) {
+		return;
+	}
+
+	cmdbuf->retainResource(privateBuffer);
+	useBuffer(*cmdbuf, privateBuffer, 0, privateBuffer->length(), false);
+	flushUses(*cmdbuf);
+	recordHostReadBarrier(*cmdbuf);
+	cmdbuf->synchronizeForHost(privateBuffer);
+};
+
+void Indium::PrivateBlitCommandEncoder::synchronizeResource(const std::shared_ptr<Texture>& texture) {
+	auto cmdbuf = _privateCommandBuffer.lock();
+	auto privateTexture = std::dynamic_pointer_cast<PrivateTexture>(texture);
+	if (!privateTexture) {
+		return;
+	}
+
+	cmdbuf->retainResource(privateTexture);
+	useTexture(*cmdbuf, privateTexture, false);
+	flushUses(*cmdbuf);
+	recordHostReadBarrier(*cmdbuf);
+
+	// getBytes() copies an image out on the GPU and waits for it, which always sees the latest writes; only the rows of a
+	// buffer-backed texture are read from mapped memory
+	auto concrete = std::dynamic_pointer_cast<ConcreteTexture>(privateTexture);
+	if (concrete && concrete->backingBuffer()) {
+		cmdbuf->synchronizeForHost(concrete->backingBuffer());
+	}
+};
+
 void Indium::PrivateBlitCommandEncoder::generateMipmapsForTexture(const std::shared_ptr<Texture>& texture) {
 	auto privateTexture = std::dynamic_pointer_cast<PrivateTexture>(texture);
 	auto cmdbuf = _privateCommandBuffer.lock();

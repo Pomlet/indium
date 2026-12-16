@@ -36,6 +36,14 @@ namespace Indium {
 		virtual void generateMipmapsForTexture(const std::shared_ptr<Texture>& texture) = 0;
 
 		/**
+		 * Makes what earlier commands wrote to the Managed buffer visible to its contents() once the command buffer
+		 * has completed. Does nothing for a buffer of another storage mode.
+		 */
+		virtual void synchronizeResource(const std::shared_ptr<Buffer>& buffer) = 0;
+		/** The same for a Managed texture: its getBytes() then sees what earlier commands wrote to it. */
+		virtual void synchronizeResource(const std::shared_ptr<Texture>& texture) = 0;
+
+		/**
 		 * Samples the counters of `sampleBuffer` into `sampleIndex` at this point in the encoder.
 		 * Does nothing for a buffer that is not from this device or an index outside the buffer.
 		 */

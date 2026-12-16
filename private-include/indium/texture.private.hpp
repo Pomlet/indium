@@ -299,6 +299,9 @@ namespace Indium {
 		std::unique_ptr<HeapAllocation> _heapAllocation;
 
 	public:
+		/** The buffer whose rows the texture's pixels are (see Buffer::newTexture()), or null. */
+		const std::shared_ptr<PrivateBuffer>& backingBuffer() const { return _backingBuffer; }
+
 		// A linear image in a Linux DMA-BUF to use as the texture's storage.
 		struct DMABufImport {
 			int fd;

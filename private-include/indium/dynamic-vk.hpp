@@ -206,6 +206,7 @@ namespace Indium {
 			_macro(vkGetPhysicalDeviceSurfacePresentModesKHR) \
 			_macro(vkGetSemaphoreCounterValue) \
 			_macro(vkGetSwapchainImagesKHR) \
+			_macro(vkInvalidateMappedMemoryRanges) \
 			_macro(vkMapMemory) \
 			_macro(vkMergePipelineCaches) \
 			_macro(vkDeviceWaitIdle) \
