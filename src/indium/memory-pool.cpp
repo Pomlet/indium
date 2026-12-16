@@ -13,6 +13,8 @@ struct Indium::MemoryPool::Block {
 	VkDeviceSize size = 0;
 	uint32_t key = 0;
 	bool dedicated = false;
+	// some range of the block was freed, so new ranges may overlap memory a resource has used
+	bool recycled = false;
 	void* mapped = nullptr;
 	size_t live = 0;
 	RangeAllocator ranges { 0 };
@@ -88,6 +90,7 @@ Indium::MemoryPool::Allocation Indium::MemoryPool::allocate(VkDevice device, uin
 		result.offset = *start;
 		result.size = size;
 		result.block = block;
+		result.reused = block->recycled;
 		return true;
 	};
 
@@ -131,6 +134,7 @@ void Indium::MemoryPool::free(VkDevice device, Allocation& allocation) {
 	std::scoped_lock lock(_mutex);
 
 	block->ranges.free(offset, size);
+	block->recycled = true;
 	--block->live;
 
 	if (!isEmpty(*block)) {

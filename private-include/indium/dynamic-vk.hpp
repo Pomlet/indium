@@ -102,6 +102,8 @@ namespace Indium {
 			_macro(vkCmdCopyImageToBuffer) \
 			_macro(vkCmdCopyQueryPoolResults) \
 			_macro(vkCmdResetQueryPool) \
+			_macro(vkCmdClearColorImage) \
+			_macro(vkCmdClearDepthStencilImage) \
 			_macro(vkCmdDispatch) \
 			_macro(vkCmdDispatchIndirect) \
 			_macro(vkCmdDraw) \

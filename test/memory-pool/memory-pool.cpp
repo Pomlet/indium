@@ -6,7 +6,9 @@
 //    a render pass clear and a kernel reading and writing through buffer device addresses);
 //  - freed ranges are reused without disturbing the resources still alive;
 //  - didModifyRange on a Managed buffer flushes only whole multiples of nonCoherentAtomSize, as
-//    vkFlushMappedMemoryRanges requires, covering at least the modified bytes.
+//    vkFlushMappedMemoryRanges requires, covering at least the modified bytes;
+//  - a buffer or texture placed in memory another resource used starts out zeroed: a buffer as
+//    newBuffer(length:options:) documents, a texture as fresh memory would be.
 
 #include "air-ops.h"
 
@@ -240,6 +242,73 @@ void testTextures(Indium::Device* device) {
 	report(ok, "render passes into textures in one block touch only their own texture");
 }
 
+void testRecycledBuffers(Indium::Device* device) {
+	const Indium::ResourceOptions modes[] { Indium::ResourceOptions::StorageModeShared, Indium::ResourceOptions::StorageModePrivate };
+	for (auto mode: modes) {
+		for (int i = 0; i < 8; ++i) {
+			auto dirty = device->newBuffer(std::vector<uint8_t>(4096, 0xa5).data(), 4096, Indium::ResourceOptions::StorageModeShared);
+		}
+		bool ok = true;
+		for (int i = 0; i < 8; ++i) {
+			auto buffer = device->newBuffer(4096, mode);
+			std::vector<uint8_t> bytes(4096, 0xff);
+			if (mode == Indium::ResourceOptions::StorageModePrivate) {
+				auto readback = device->newBuffer(4096, Indium::ResourceOptions::StorageModeShared);
+				std::memset(readback->contents(), 0xff, 4096);
+				auto commandBuffer = device->newCommandQueue()->commandBuffer();
+				auto blit = commandBuffer->blitCommandEncoder();
+				blit->copy(buffer, 0, readback, 0, 4096);
+				blit->endEncoding();
+				commandBuffer->commit();
+				commandBuffer->waitUntilCompleted();
+				std::memcpy(bytes.data(), readback->contents(), 4096);
+			} else {
+				std::memcpy(bytes.data(), buffer->contents(), 4096);
+			}
+			for (auto byte: bytes) {
+				ok = ok && byte == 0;
+			}
+		}
+		report(ok, mode == Indium::ResourceOptions::StorageModePrivate ? "a private buffer in recycled memory starts out zeroed" : "a shared buffer in recycled memory starts out zeroed");
+	}
+}
+
+void testRecycledTextures(Indium::Device* device) {
+	auto queue = device->newCommandQueue();
+	auto descriptor = Indium::TextureDescriptor::texture2DDescriptor(Indium::PixelFormat::RGBA8Unorm, 64, 64, false);
+	descriptor.usage = Indium::TextureUsage::RenderTarget | Indium::TextureUsage::ShaderRead;
+
+	for (int i = 0; i < 8; ++i) {
+		auto dirty = device->newTexture(descriptor);
+		std::vector<uint32_t> pixels(64 * 64, 0xdeadbeef);
+		dirty->replaceRegion(Indium::Region::make2D(0, 0, 64, 64), 0, pixels.data(), 64 * 4);
+	}
+
+	bool ok = true;
+	for (int i = 0; i < 8; ++i) {
+		auto texture = device->newTexture(descriptor);
+
+		// drawn into with its contents loaded, as when a pass only covers part of it
+		Indium::RenderPassDescriptor pass {};
+		Indium::RenderPassColorAttachmentDescriptor attachment {};
+		attachment.texture = texture;
+		attachment.loadAction = Indium::LoadAction::Load;
+		attachment.storeAction = Indium::StoreAction::Store;
+		pass.colorAttachments.push_back(attachment);
+		auto commandBuffer = queue->commandBuffer();
+		commandBuffer->renderCommandEncoder(pass)->endEncoding();
+		commandBuffer->commit();
+		commandBuffer->waitUntilCompleted();
+
+		std::vector<uint32_t> pixels(64 * 64, 0xffffffff);
+		texture->getBytes(Indium::Region::make2D(0, 0, 64, 64), 0, pixels.data(), 64 * 4);
+		for (auto pixel: pixels) {
+			ok = ok && pixel == 0;
+		}
+	}
+	report(ok, "a texture in recycled memory starts out cleared");
+}
+
 void testManagedFlush(Indium::Device* device) {
 	auto atom = static_cast<Indium::PrivateDevice*>(device)->properties().limits.nonCoherentAtomSize;
 	auto buffer = device->newBuffer(4000, Indium::ResourceOptions::StorageModeManaged);
@@ -295,6 +364,8 @@ int main() {
 		testKernel(device.get());
 		testTextures(device.get());
 		testManagedFlush(device.get());
+		testRecycledBuffers(device.get());
+		testRecycledTextures(device.get());
 
 		keepPollingDevice = false;
 		device->wakeupEventLoop();

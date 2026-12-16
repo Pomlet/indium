@@ -106,6 +106,8 @@ namespace Indium {
 		INDIUM_PROPERTY(VkDeviceMemory, m, M,emory) = VK_NULL_HANDLE;
 
 	private:
+		void clearRecycledMemory();
+
 		// after the members other libraries' inline accessors read
 		uint64_t _gpuAddress = 0;
 		MemoryPool::Allocation _allocation;

@@ -888,6 +888,25 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 
 	DynamicVK::vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_NONE, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 
+	// Memory recycled from a destroyed resource must not show through a new texture: a texture
+	// that is loaded before anything is drawn into it starts out cleared, as on fresh memory.
+	// Compressed textures cannot be cleared, but are only ever filled by uploads.
+	if (_allocation.reused && !compressedFormat) {
+		if (isColor) {
+			VkClearColorValue zero {};
+			DynamicVK::vkCmdClearColorImage(cmdBuf, _image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &barrier.subresourceRange);
+		} else {
+			VkClearDepthStencilValue zero {};
+			DynamicVK::vkCmdClearDepthStencilImage(cmdBuf, _image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &barrier.subresourceRange);
+		}
+
+		VkMemoryBarrier cleared {};
+		cleared.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		cleared.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		cleared.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+		DynamicVK::vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &cleared, 0, nullptr, 0, nullptr);
+	}
+
 	DynamicVK::vkEndCommandBuffer(cmdBuf);
 
 	VkFenceCreateInfo fenceCreateInfo {};

@@ -30,7 +30,9 @@ namespace Indium {
 	 *
 	 * Resources are destroyed only once no command buffer uses them any more (encoders keep them
 	 * alive until their command buffer completes), so a freed range can be reused at once, just
-	 * as a freed dedicated allocation could.
+	 * as a freed dedicated allocation could. Unlike fresh memory from the kernel, a reused range
+	 * still holds what the previous resource left there: Allocation::reused tells the new
+	 * resource to clear it.
 	 */
 	class MemoryPool {
 	public:
@@ -54,6 +56,8 @@ namespace Indium {
 			// the bytes reserved for the resource; flushes may cover all of them
 			VkDeviceSize size = 0;
 			std::shared_ptr<Block> block;
+			// the range may have held another resource, so its contents are not those of fresh memory
+			bool reused = false;
 		};
 
 		MemoryPool() = default;

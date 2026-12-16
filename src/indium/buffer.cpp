@@ -71,6 +71,62 @@ Indium::PrivateBuffer::PrivateBuffer(std::shared_ptr<PrivateDevice> device, size
 	_memory = _allocation.memory;
 
 	_privateDevice->memoryPool().bindBuffer(_privateDevice->device(), _buffer, _allocation);
+
+	// a new buffer is filled with zeros; memory recycled from a destroyed resource is not
+	if (_allocation.reused) {
+		clearRecycledMemory();
+	}
+};
+
+void Indium::PrivateBuffer::clearRecycledMemory() {
+	if (auto bytes = contents()) {
+		memset(bytes, 0, _length);
+		didModifyRange(Range<size_t> { 0, _length });
+		return;
+	}
+
+	std::unique_lock oneshotLock(_privateDevice->oneshotCommandPoolMutex());
+	VkDevice device = _privateDevice->device();
+
+	VkCommandBufferAllocateInfo allocInfo {};
+	allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+	allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+	allocInfo.commandPool = _privateDevice->oneshotCommandPool();
+	allocInfo.commandBufferCount = 1;
+
+	VkCommandBuffer cmdBuf;
+	if (DynamicVK::vkAllocateCommandBuffers(device, &allocInfo, &cmdBuf) != VK_SUCCESS) {
+		throw std::runtime_error("Failed to allocate a command buffer to clear a buffer");
+	}
+
+	VkCommandBufferBeginInfo beginInfo {};
+	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	DynamicVK::vkBeginCommandBuffer(cmdBuf, &beginInfo);
+	DynamicVK::vkCmdFillBuffer(cmdBuf, _buffer, 0, VK_WHOLE_SIZE, 0);
+	DynamicVK::vkEndCommandBuffer(cmdBuf);
+
+	VkFenceCreateInfo fenceInfo {};
+	fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+
+	VkFence fence = VK_NULL_HANDLE;
+	if (DynamicVK::vkCreateFence(device, &fenceInfo, nullptr, &fence) != VK_SUCCESS) {
+		DynamicVK::vkFreeCommandBuffers(device, _privateDevice->oneshotCommandPool(), 1, &cmdBuf);
+		throw std::runtime_error("Failed to create a fence to clear a buffer");
+	}
+
+	VkSubmitInfo submitInfo {};
+	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	submitInfo.commandBufferCount = 1;
+	submitInfo.pCommandBuffers = &cmdBuf;
+	{
+		std::lock_guard queueLock(_privateDevice->graphicsQueueMutex());
+		DynamicVK::vkQueueSubmit(_privateDevice->graphicsQueue(), 1, &submitInfo, fence);
+	}
+	DynamicVK::vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+
+	DynamicVK::vkDestroyFence(device, fence, nullptr);
+	DynamicVK::vkFreeCommandBuffers(device, _privateDevice->oneshotCommandPool(), 1, &cmdBuf);
 };
 
 Indium::PrivateBuffer::PrivateBuffer(std::shared_ptr<PrivateDevice> device, size_t length, ResourceOptions options, const HeapPlacement& placement):
